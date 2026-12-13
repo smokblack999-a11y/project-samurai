@@ -55,10 +55,12 @@ class BridgeEventContractTests(unittest.IsolatedAsyncioTestCase):
             module="screen_vision",
             source="samurai-autonomous-engine",
         )
-        with patch.object(bridge, "SAMURAI_BRIDGE_API_KEY", "caller-key"), \\
-             patch.object(bridge, "HAMYLION_API_KEY", "hamylion-server-key"), \\
-             patch.object(bridge, "HAMYLION_URL", "https://hamylion.example"), \\
-             patch.object(bridge.httpx, "AsyncClient", FakeAsyncClient):
+        with (
+            patch.object(bridge, "SAMURAI_BRIDGE_API_KEY", "caller-key"),
+            patch.object(bridge, "HAMYLION_API_KEY", "hamylion-server-key"),
+            patch.object(bridge, "HAMYLION_URL", "https://hamylion.example"),
+            patch.object(bridge.httpx, "AsyncClient", FakeAsyncClient),
+        ):
             result = await bridge.publish(event, x_api_key="caller-key")
 
         self.assertEqual(result, {"accepted": True, "event_id": "evt-test"})
