@@ -34,3 +34,14 @@ The software module registry is compatible with the existing 12-module SAMURAI d
 12. private_core
 
 These are software modules, not twelve trained ML models.
+
+## Bridge credentials
+
+Configure the Bridge process with two different secrets (see `.env.example`):
+
+- `SAMURAI_BRIDGE_API_KEY`: credential accepted from SAMURAI clients on inbound `POST /v1/events`.
+- `HAMYLION_API_KEY`: server-to-server credential used by the Bridge only when forwarding to HAMYLION.
+
+The inbound header is never forwarded as the HAMYLION credential. Both secrets must be configured; missing configuration fails closed with HTTP 503, and invalid caller credentials receive HTTP 401. Keep the health endpoint free of internal service URLs and credentials.
+
+Do not reuse the HAMYLION project key as the client-facing Bridge key. Rotate any key previously exposed to untrusted clients before deploying this change.
