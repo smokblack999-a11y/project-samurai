@@ -1,3 +1,5 @@
+import hmac
+
 from flask import Flask, jsonify, request, render_template_string, redirect
 
 from src.config import Config
@@ -16,8 +18,31 @@ app = Flask(__name__)
 
 
 def require_api_key() -> bool:
+    configured = Config.API_KEY or ""
     provided = request.headers.get("X-API-Key", "")
-    return provided == Config.API_KEY
+    return bool(configured) and hmac.compare_digest(provided, configured)
+
+
+def api_key_error():
+    if not Config.API_KEY:
+        return jsonify({"ok": False, "error": "API key is not configured"}), 503
+    if not require_api_key():
+        return jsonify({"ok": False, "error": "Unauthorized"}), 401
+    return None
+
+
+@app.before_request
+def protect_data_and_panel_routes():
+    path = request.path
+    protected = (
+        path == "/data"
+        or path.startswith("/data/")
+        or path == "/panel"
+        or path.startswith("/panel/")
+    )
+    if protected:
+        return api_key_error()
+    return None
 
 
 PANEL_HTML = """
@@ -123,8 +148,9 @@ def info():
 
 @app.get("/admin/info")
 def admin_info():
-    if not require_api_key():
-        return jsonify({"ok": False, "error": "Unauthorized"}), 401
+    error = api_key_error()
+    if error:
+        return error
 
     data = load_storage()
     items = data.get("items", [])
