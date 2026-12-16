@@ -55,7 +55,7 @@ async def wait_for_delivery(ws, expected_ids: set[str]) -> None:
         event = json.loads(raw)
         event_id = event.get("event_id")
         if event_id in expected_ids:
-            await ws.send(json.dumps({"type": "ack", "event_id": event_id}))
+            await ws.send(json.dumps({"type": "ack", "event_id": event_id, "delivery_attempt_id": event.get("delivery_attempt_id")}))
             received.add(event_id)
     if received != expected_ids:
         raise AssertionError(f"Missing WebSocket deliveries: {sorted(expected_ids - received)}")
