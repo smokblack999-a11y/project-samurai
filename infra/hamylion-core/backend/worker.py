@@ -3,9 +3,8 @@ from datetime import datetime,timedelta
 from sqlalchemy import select
 from app.db import SessionLocal
 from app.models import Event,Outbox
-from app.queue import client,STREAM,GROUP,ensure_group,reclaim_idle,enqueue
+from app.queue import client,STREAM,GROUP,PUBSUB_CHANNEL,ensure_group,reclaim_idle,enqueue
 from app.config import settings
-from app.websocket import manager
 
 def event_message(e,**extra):
     data={'id':e.id,'project_id':e.project_id,'type':e.event_type,'payload':e.payload}
@@ -37,10 +36,15 @@ async def process(mid,fields):
         e.last_error=None
         await s.commit()
     try:
-        await manager.broadcast(event['project_id'],{
-            'event_id':eid,'type':event['type'],
-            'payload':event['payload'],'status':'delivering'
-        })
+        # API replicas subscribe to this channel and forward to their local
+        # WebSocket clients. The DB ACK timeout remains the delivery guarantee.
+        await client.publish(PUBSUB_CHANNEL,json.dumps({
+            'project_id':event['project_id'],
+            'event':{
+                'event_id':eid,'type':event['type'],
+                'payload':event['payload'],'status':'delivering'
+            }
+        }))
         await client.xack(STREAM,GROUP,mid)
     except Exception as exc:
         async with SessionLocal() as s:
