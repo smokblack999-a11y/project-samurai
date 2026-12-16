@@ -61,3 +61,18 @@ jobs:
           python-version: '3.12'
       - run: python -m compileall -q infra/hamylion-core/scripts
       - run: python -m compileall -q x10think
+
+  compose-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create ephemeral CI secrets
+        working-directory: infra/hamylion-core
+        run: |
+          printf '%s\n' 'HAMYLION_API_KEY=ci-only-random-placeholder-key-1234567890' 'WS_TOKEN_SECRET=ci-only-different-signing-secret-1234567890' 'POSTGRES_PASSWORD=ci-only-postgres-password-1234567890' > .env
+      - name: Validate Compose model
+        working-directory: infra/hamylion-core
+        run: docker compose --env-file .env config --quiet
+      - name: Build all application images
+        working-directory: infra/hamylion-core
+        run: docker compose --env-file .env build api worker samurai-bridge x10think
