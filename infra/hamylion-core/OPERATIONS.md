@@ -17,7 +17,7 @@ cd infra/hamylion-core
 cp .env.example .env
 ```
 
-Replace all three placeholder secrets in `.env` with distinct random values of at least 32 characters:
+Replace all three placeholder secrets in `.env` with distinct random values of at least 32 characters. Then restrict file access with `chmod 600 .env`:
 - `HAMYLION_API_KEY`
 - `WS_TOKEN_SECRET`
 - `POSTGRES_PASSWORD`
