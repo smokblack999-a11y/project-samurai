@@ -34,6 +34,7 @@ class Event(Base):
     last_delivered_at:Mapped[datetime|None]=mapped_column(DateTime,nullable=True)
     delivery_started_at:Mapped[datetime|None]=mapped_column(DateTime,nullable=True,index=True)
     retry_at:Mapped[datetime|None]=mapped_column(DateTime,nullable=True,index=True)
+    delivery_attempt_id:Mapped[str|None]=mapped_column(String(64),nullable=True)
 
 class Outbox(Base):
     __tablename__='outbox'
