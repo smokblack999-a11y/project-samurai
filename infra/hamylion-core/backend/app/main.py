@@ -1,3 +1,5 @@
+import asyncio
+import json
 import uuid
 from datetime import datetime
 from fastapi import FastAPI,Depends,WebSocket,WebSocketDisconnect,HTTPException,Response
@@ -10,6 +12,7 @@ from .auth import validate_api_key,issue_ws_token,verify_ws_token
 from .rate_limit import enforce_project_rate_limit
 from prometheus_client import Counter,generate_latest,CONTENT_TYPE_LATEST
 from .websocket import manager
+from .queue import client, PUBSUB_CHANNEL
 from .config import settings
 
 app=FastAPI(title='HAMYLION Core',version='4.1.0')
@@ -26,6 +29,21 @@ def add_outbox(session,eid,project_id,event_type,payload,**extra):
         event_id=eid,
         payload=event_payload(eid,project_id,event_type,payload,**extra),
     ))
+
+async def _consume_delivery_events(pubsub):
+    async for message in pubsub.listen():
+        if message.get('type') != 'message':
+            continue
+        try:
+            envelope=json.loads(message.get('data') or '{}')
+            project_id=envelope['project_id']
+            event=envelope['event']
+            if not isinstance(project_id,str) or not isinstance(event,dict):
+                continue
+            await manager.broadcast(project_id,event)
+        except (KeyError,TypeError,ValueError,json.JSONDecodeError):
+            # Ignore malformed internal messages; never crash the API listener.
+            continue
 
 @app.middleware('http')
 async def collect_http_metrics(request,call_next):
@@ -45,6 +63,27 @@ async def startup():
     if settings.AUTO_CREATE_SCHEMA:
         async with engine.begin() as c:
             await c.run_sync(Base.metadata.create_all)
+    # The worker and API are separate processes. Redis Pub/Sub bridges them;
+    # each API replica forwards events only to its own connected WebSockets.
+    app.state.delivery_pubsub=client.pubsub()
+    await app.state.delivery_pubsub.subscribe(PUBSUB_CHANNEL)
+    app.state.delivery_task=asyncio.create_task(
+        _consume_delivery_events(app.state.delivery_pubsub)
+    )
+
+@app.on_event('shutdown')
+async def shutdown():
+    task=getattr(app.state,'delivery_task',None)
+    if task:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+    pubsub=getattr(app.state,'delivery_pubsub',None)
+    if pubsub:
+        await pubsub.unsubscribe(PUBSUB_CHANNEL)
+        await pubsub.aclose()
 
 @app.get('/health')
 async def health():

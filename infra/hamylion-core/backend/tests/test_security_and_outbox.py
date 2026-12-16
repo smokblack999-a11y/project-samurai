@@ -34,3 +34,45 @@ def test_outbox_record_contains_routable_event():
         'type':'invoice.created',
         'payload':{'invoice_id':'inv_1'},
     }
+
+
+import json
+
+@pytest.mark.asyncio
+async def test_pubsub_delivery_reaches_api_local_websocket_manager(monkeypatch):
+    from app import main
+
+    received = []
+
+    async def capture(project_id, event):
+        received.append((project_id, event))
+
+    monkeypatch.setattr(main.manager, "broadcast", capture)
+
+    class FakePubSub:
+        async def listen(self):
+            yield {"type": "subscribe", "data": 1}
+            yield {
+                "type": "message",
+                "data": json.dumps({
+                    "project_id": "project-a",
+                    "event": {
+                        "event_id": "evt_1",
+                        "type": "demo.created",
+                        "payload": {"value": 1},
+                        "status": "delivering",
+                    },
+                }),
+            }
+
+    await main._consume_delivery_events(FakePubSub())
+
+    assert received == [(
+        "project-a",
+        {
+            "event_id": "evt_1",
+            "type": "demo.created",
+            "payload": {"value": 1},
+            "status": "delivering",
+        },
+    )]
