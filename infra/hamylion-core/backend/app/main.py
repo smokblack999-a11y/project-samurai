@@ -130,7 +130,7 @@ async def get_event(event_id:str,project_id:str=Depends(validate_api_key)):
     async with SessionLocal() as s:
         e=(await s.execute(select(Event).where(Event.id==event_id,Event.project_id==project_id))).scalar_one_or_none()
     if not e: raise HTTPException(404,'not_found')
-    return {'event_id':e.id,'type':e.event_type,'payload':e.payload,'status':e.status,'attempts':e.attempts,'last_error':e.last_error,'created_at':e.created_at,'delivered_at':e.delivered_at,'retry_at':e.retry_at}
+    return {'event_id':e.id,'type':e.event_type,'payload':e.payload,'status':e.status,'attempts':e.attempts,'last_error':e.last_error,'created_at':e.created_at,'delivered_at':e.delivered_at,'retry_at':e.retry_at,'delivery_attempt_id':e.delivery_attempt_id}
 
 @app.post('/v1/events/{event_id}/ack')
 async def ack_event(
