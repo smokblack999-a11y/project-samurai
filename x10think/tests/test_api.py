@@ -3,7 +3,6 @@ from api import app
 
 client = TestClient(app)
 
-
 def test_status_endpoint():
     response = client.get('/status')
     assert response.status_code == 200
@@ -11,12 +10,10 @@ def test_status_endpoint():
     assert body['agent'] == 'online'
     assert 0 <= body['health'] <= 100
 
-
 def test_dashboard_endpoint():
     response = client.get('/')
     assert response.status_code == 200
     assert 'X10THINK' in response.text
-
 
 def test_health_endpoint_returns_measured_snapshot():
     response = client.get('/health')
@@ -26,10 +23,24 @@ def test_health_endpoint_returns_measured_snapshot():
     assert isinstance(body['snapshot'], dict)
     assert isinstance(body['findings'], list)
 
+def test_analyze_requires_internal_token(monkeypatch):
+    monkeypatch.delenv("X10THINK_API_TOKEN", raising=False)
+    response = client.post("/analyze", json={"payload": {}})
+    assert response.status_code == 503
+
+def test_analyze_rejects_wrong_internal_token(monkeypatch):
+    monkeypatch.setenv("X10THINK_API_TOKEN", "expected-secret")
+    response = client.post(
+        "/analyze",
+        json={"payload": {}},
+        headers={"X-X10THINK-Token": "wrong-secret"},
+    )
+    assert response.status_code == 401
 
 def test_analyze_returns_deterministic_plan_without_api_key(monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    response = client.post("/analyze", json={
+    monkeypatch.setenv("X10THINK_API_TOKEN", "test-secret")
+    response = client.post("/analyze", headers={"X-X10THINK-Token": "test-secret"}, json={
         "payload": {
             "telemetry": {
                 "score": 55,
@@ -50,10 +61,10 @@ def test_analyze_returns_deterministic_plan_without_api_key(monkeypatch):
     assert body["plan"]["execution"] == "disabled"
     assert body["plan"]["recommendations"][0]["execution"] == "manual_only"
 
-
 def test_unknown_findings_never_enable_execution(monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    response = client.post("/analyze", json={
+    monkeypatch.setenv("X10THINK_API_TOKEN", "test-secret")
+    response = client.post("/analyze", headers={"X-X10THINK-Token": "test-secret"}, json={
         "payload": {"telemetry": {"findings": [{
             "id": "unknown-condition",
             "severity": "critical",
