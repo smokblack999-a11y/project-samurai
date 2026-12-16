@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
-import os
-import re
 import shutil
 import subprocess
 import sys
@@ -32,7 +30,8 @@ def main() -> int:
     print("SAMURAI deployment preflight")
     print(f"Python: {sys.version.split()[0]}")
 
-    if not shutil.which("docker"):
+    docker_available = bool(shutil.which("docker"))
+    if not docker_available:
         errors.append("Docker CLI is not installed or not on PATH.")
     else:
         probe = subprocess.run(
@@ -56,20 +55,28 @@ def main() -> int:
             secrets.append(value)
         if len(set(secrets)) != len(secrets):
             errors.append("Required secrets must be distinct.")
-        if not errors:
+        else:
             print("OK    required secrets present (values hidden)")
         if ENV_FILE.stat().st_mode & 0o077:
             warnings.append(".env permissions are broader than owner-only; run chmod 600 .env.")
 
+        if docker_available and not errors:
+            config = subprocess.run(
+                ["docker", "compose", "--env-file", ".env", "-f", "docker-compose.yml", "config", "--quiet"],
+                cwd=HERE.parent, capture_output=True, text=True, check=False,
+            )
+            if config.returncode:
+                errors.append("Docker Compose configuration is invalid; inspect the config error (secrets are not printed by this script).")
+            else:
+                print("OK    Docker Compose configuration")
+
     if shutil.disk_usage(HERE).free < 2 * 1024**3:
         warnings.append("Less than 2 GiB free disk space; image builds and database growth may fail.")
 
-    if errors:
-        for item in errors:
-            print("BLOCKED", item)
-    if warnings:
-        for item in warnings:
-            print("WARN  ", item)
+    for item in errors:
+        print("BLOCKED", item)
+    for item in warnings:
+        print("WARN  ", item)
     if not errors:
         print("PASS  preflight checks passed")
     return 1 if errors else 0
