@@ -28,6 +28,7 @@ services:
     build: ../../x10think
     environment:
       X10_OPENAI_MODEL: ${X10_OPENAI_MODEL:-gpt-5-mini}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:7010/status')"]
       interval: 10s
