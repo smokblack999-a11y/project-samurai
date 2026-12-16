@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - 'infra/hamylion-core/**'
+      - 'infra/samurai-core/**'
       - '.github/workflows/hamylion.yml'
   pull_request:
     paths:
@@ -23,3 +24,15 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m pytest -q
       - run: python -m compileall -q app worker.py migrations tests
+
+  samurai-bridge-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --upgrade pip
+      - run: python -m pip install -r infra/samurai-core/requirements.txt pytest
+      - run: PYTHONPATH=infra/samurai-core python -m pytest -q infra/samurai-core/tests
+      - run: python -m compileall -q infra/samurai-core
