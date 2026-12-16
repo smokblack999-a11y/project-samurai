@@ -57,7 +57,7 @@ curl -fsS http://127.0.0.1:8010/v1/events/diagnose \
   -d '{"type":"samurai.smoke","payload":{"probe":"manual"},"idempotency_key":"replace-with-unique-value","source":"operator"}'
 ```
 
-The Bridge uses its configured HAMYLION API key. The diagnostic event is persisted through HAMYLION. Deterministic X10THINK findings and recommendations work without an OpenAI key. Paid model analysis remains opt-in and is not configured by default.
+The Bridge uses its configured HAMYLION API key. The diagnostic event is persisted through HAMYLION. Deterministic X10THINK findings and recommendations work without an OpenAI key. Paid model analysis remains opt-in and is not configured by default. To enable it, explicitly set `OPENAI_API_KEY` in `.env` and rebuild/recreate X10THINK; this may incur OpenAI API charges. Leave it blank for zero model API usage.
 
 ## 5. Backup
 
