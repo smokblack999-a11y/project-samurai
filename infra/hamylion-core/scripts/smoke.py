@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 import time
 import urllib.error
 import urllib.request
@@ -19,15 +18,19 @@ def request(path: str, method: str = "GET", payload: dict | None = None):
         BASE + path,
         data=data,
         method=method,
-        headers={
-            "X-API-Key": API_KEY,
-            "Content-Type": "application/json",
-        },
+        headers={"X-API-Key": API_KEY, "Content-Type": "application/json"},
     )
     try:
         with urllib.request.urlopen(req, timeout=10) as response:
             raw = response.read()
-            return response.status, json.loads(raw) if raw else {}
+            content_type = response.headers.get("Content-Type", "")
+            if not raw:
+                body = {}
+            elif "json" in content_type:
+                body = json.loads(raw)
+            else:
+                body = raw.decode(errors="replace")
+            return response.status, body
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode(errors="replace")[:500]
         raise RuntimeError(f"{method} {path}: HTTP {exc.code}: {detail}") from exc
@@ -39,15 +42,18 @@ def main() -> int:
         return 2
 
     print(f"Target: {BASE}")
-    status, metrics = request("/metrics")
-    assert status == 200 and isinstance(metrics, dict)
-    print("PASS  metrics endpoint")
+    status, health = request("/health")
+    assert status == 200 and health.get("status") == "ok", health
+    print("PASS  API health")
 
-    idem = "samurai-smoke-" + uuid.uuid4().hex
+    status, metrics = request("/metrics")
+    assert status == 200 and "hamylion_http_requests_total" in metrics
+    print("PASS  Prometheus metrics")
+
     event = {
         "type": "samurai.release.smoke",
         "payload": {"probe": "smoke-test", "created_at": int(time.time())},
-        "idempotency_key": idem,
+        "idempotency_key": "samurai-smoke-" + uuid.uuid4().hex,
     }
     _, first = request("/v1/events", "POST", event)
     _, replay = request("/v1/events", "POST", event)
