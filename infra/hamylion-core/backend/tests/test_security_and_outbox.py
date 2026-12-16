@@ -76,3 +76,41 @@ async def test_pubsub_delivery_reaches_api_local_websocket_manager(monkeypatch):
             "status": "delivering",
         },
     )]
+
+
+from types import SimpleNamespace
+from sqlalchemy.dialects import postgresql
+from app.main import ack_delivery
+
+
+class FakeAckSession:
+    def __init__(self, rowcount=1):
+        self.rowcount = rowcount
+        self.statement = None
+
+    async def execute(self, statement):
+        self.statement = statement
+        return SimpleNamespace(rowcount=self.rowcount)
+
+
+@pytest.mark.asyncio
+async def test_websocket_ack_is_bound_to_project_status_and_attempt():
+    session = FakeAckSession(rowcount=1)
+    changed = await ack_delivery(session, "evt_1", "project-a", "attempt-current")
+
+    assert changed == 1
+    compiled = session.statement.compile(dialect=postgresql.dialect())
+    sql = str(compiled)
+    assert "events.project_id" in sql
+    assert "events.status" in sql
+    assert "events.delivery_attempt_id" in sql
+    assert "project-a" in compiled.params.values()
+    assert "delivering" in compiled.params.values()
+    assert "attempt-current" in compiled.params.values()
+
+
+@pytest.mark.asyncio
+async def test_stale_websocket_ack_does_not_change_event():
+    session = FakeAckSession(rowcount=0)
+    changed = await ack_delivery(session, "evt_1", "project-a", "attempt-old")
+    assert changed == 0
