@@ -37,6 +37,14 @@ async def process(mid,fields):
         if e.status=='retrying' and e.retry_at and e.retry_at>datetime.utcnow():
             await client.xack(STREAM,GROUP,mid)
             return
+        if (
+            e.status=='delivering'
+            and e.delivery_started_at
+            and e.delivery_started_at>datetime.utcnow()-timedelta(seconds=settings.DELIVERY_TIMEOUT_SECONDS)
+        ):
+            # Another consumer already owns a live attempt for this event.
+            await client.xack(STREAM,GROUP,mid)
+            return
         if e.attempts>=settings.MAX_RETRIES:
             e.status='dead_letter'
             e.last_error=e.last_error or 'max_retries_exceeded'
