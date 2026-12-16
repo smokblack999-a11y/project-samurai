@@ -76,3 +76,34 @@ jobs:
       - name: Build all application images
         working-directory: infra/hamylion-core
         run: docker compose --env-file .env build api worker samurai-bridge x10think
+
+  compose-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install websockets
+      - name: Create ephemeral CI secrets
+        working-directory: infra/hamylion-core
+        run: |
+          printf '%s\n' 'HAMYLION_API_KEY=ci-only-random-placeholder-key-1234567890' 'WS_TOKEN_SECRET=ci-only-different-signing-secret-1234567890' 'POSTGRES_PASSWORD=ci-only-postgres-password-1234567890' > .env
+      - name: Start complete Compose stack
+        working-directory: infra/hamylion-core
+        run: docker compose --env-file .env up -d --build
+      - name: Verify end-to-end event and diagnostic delivery
+        working-directory: infra/hamylion-core
+        run: |
+          set -a
+          source .env
+          set +a
+          python scripts/integration.py
+      - name: Collect service logs on failure
+        if: failure()
+        working-directory: infra/hamylion-core
+        run: docker compose --env-file .env logs --no-color --tail=200
+      - name: Stop ephemeral Compose stack
+        if: always()
+        working-directory: infra/hamylion-core
+        run: docker compose --env-file .env down
