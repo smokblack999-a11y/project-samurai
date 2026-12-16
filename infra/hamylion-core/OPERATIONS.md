@@ -59,6 +59,18 @@ curl -fsS http://127.0.0.1:8010/v1/events/diagnose \
 
 The Bridge uses its configured HAMYLION API key. The diagnostic event is persisted through HAMYLION. Deterministic X10THINK findings and recommendations work without an OpenAI key. Paid model analysis remains opt-in and is not configured by default. To enable it, explicitly set `OPENAI_API_KEY` in `.env` and rebuild/recreate X10THINK; this may incur OpenAI API charges. Leave it blank for zero model API usage.
 
+## 5. Delivery ACK contract
+
+Every WebSocket delivery now includes a `delivery_attempt_id`. Consumers must echo it with the event ID:
+
+```json
+{"type":"ack","event_id":"evt_...","delivery_attempt_id":"..."}
+```
+
+The server accepts an ACK only when the event belongs to the authenticated project, is currently `delivering`, and the attempt ID matches the active attempt. Delayed ACKs from previous attempts are ignored. The REST ACK endpoint likewise requires the `delivery_attempt_id` query parameter.
+
+X10THINK's `/scan`, `/action`, and `/analyze` endpoints require the internal `X-X10THINK-Token` header. Compose provisions this internal token from `HAMYLION_API_KEY`; do not expose X10THINK outside the private Compose network.
+
 ## 5. Backup
 
 ```bash

@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
-import uuid
 from typing import Any
 
 import httpx
@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 HAMYLION_URL = os.getenv("HAMYLION_URL", "http://localhost:8000").rstrip("/")
 HAMYLION_API_KEY = os.getenv("HAMYLION_API_KEY", "")
 X10THINK_URL = os.getenv("X10THINK_URL", "http://localhost:7010").rstrip("/")
+X10THINK_API_TOKEN = os.getenv("X10THINK_API_TOKEN", HAMYLION_API_KEY)
 
 app = FastAPI(title="SAMURAI Core Bridge", version="1.1.0")
 
@@ -33,6 +34,18 @@ def _event_body(event: EventIn, idem: str) -> dict[str, Any]:
         "schema_version": event.schema_version,
     }
     return {"type": event.type, "payload": payload, "idempotency_key": idem}
+
+
+def _idempotency_key(event: EventIn) -> str:
+    if event.idempotency_key:
+        return event.idempotency_key
+    canonical = json.dumps(
+        event.model_dump(exclude={"idempotency_key"}),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    return "samurai-" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 async def _publish(client: httpx.AsyncClient, body: dict[str, Any], key: str) -> dict[str, Any]:
@@ -62,7 +75,7 @@ async def publish(event: EventIn, x_api_key: str | None = Header(default=None)):
     if not key:
         raise HTTPException(500, "HAMYLION_API_KEY is not configured")
 
-    idem = event.idempotency_key or f"samurai-{uuid.uuid4().hex}"
+    idem = _idempotency_key(event)
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             return await _publish(client, _event_body(event, idem), key)
@@ -76,8 +89,10 @@ async def publish_and_diagnose(event: EventIn, x_api_key: str | None = Header(de
     key = x_api_key or HAMYLION_API_KEY
     if not key:
         raise HTTPException(500, "HAMYLION_API_KEY is not configured")
+    if not X10THINK_API_TOKEN:
+        raise HTTPException(503, "X10THINK_API_TOKEN is not configured")
 
-    idem = event.idempotency_key or f"samurai-{uuid.uuid4().hex}"
+    idem = _idempotency_key(event)
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
             telemetry_response = await client.get(f"{X10THINK_URL}/health")
@@ -88,6 +103,7 @@ async def publish_and_diagnose(event: EventIn, x_api_key: str | None = Header(de
             analysis_response = await client.post(
                 f"{X10THINK_URL}/analyze",
                 json={"payload": {"event": event.model_dump(), "telemetry": telemetry}},
+                headers={"X-X10THINK-Token": X10THINK_API_TOKEN},
             )
             if analysis_response.status_code >= 400:
                 raise HTTPException(503, "X10THINK analysis endpoint failed")

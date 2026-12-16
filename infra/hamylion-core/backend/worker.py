@@ -1,4 +1,4 @@
-import asyncio,json,random
+import asyncio,json,random,uuid
 from datetime import datetime,timedelta
 from sqlalchemy import select
 from app.db import SessionLocal
@@ -11,15 +11,38 @@ def event_message(e,**extra):
     data.update(extra)
     return data
 
+def delivery_envelope(event, attempt_id):
+    return {
+        'project_id': event['project_id'],
+        'event': {
+            'event_id': event['id'],
+            'type': event['type'],
+            'payload': event['payload'],
+            'status': 'delivering',
+            'delivery_attempt_id': attempt_id,
+        },
+    }
+
 async def process(mid,fields):
     event=json.loads(fields['event'])
     eid=event['id']
+    attempt_id=uuid.uuid4().hex
     async with SessionLocal() as s:
-        e=await s.get(Event,eid)
+        e=(await s.execute(
+            select(Event).where(Event.id==eid).with_for_update()
+        )).scalar_one_or_none()
         if not e or e.status=='delivered':
             await client.xack(STREAM,GROUP,mid)
             return
         if e.status=='retrying' and e.retry_at and e.retry_at>datetime.utcnow():
+            await client.xack(STREAM,GROUP,mid)
+            return
+        if (
+            e.status=='delivering'
+            and e.delivery_started_at
+            and e.delivery_started_at>datetime.utcnow()-timedelta(seconds=settings.DELIVERY_TIMEOUT_SECONDS)
+        ):
+            # Another consumer already owns a live attempt for this event.
             await client.xack(STREAM,GROUP,mid)
             return
         if e.attempts>=settings.MAX_RETRIES:
@@ -32,24 +55,20 @@ async def process(mid,fields):
         e.status='delivering'
         e.attempts+=1
         e.delivery_started_at=datetime.utcnow()
+        e.delivery_attempt_id=attempt_id
         e.retry_at=None
         e.last_error=None
         await s.commit()
     try:
-        # API replicas subscribe to this channel and forward to their local
-        # WebSocket clients. The DB ACK timeout remains the delivery guarantee.
-        await client.publish(PUBSUB_CHANNEL,json.dumps({
-            'project_id':event['project_id'],
-            'event':{
-                'event_id':eid,'type':event['type'],
-                'payload':event['payload'],'status':'delivering'
-            }
-        }))
+        # The attempt ID makes delayed ACKs from previous deliveries harmless.
+        await client.publish(PUBSUB_CHANNEL,json.dumps(
+            delivery_envelope(event,attempt_id)
+        ))
         await client.xack(STREAM,GROUP,mid)
     except Exception as exc:
         async with SessionLocal() as s:
             e=await s.get(Event,eid)
-            if e:
+            if e and e.delivery_attempt_id==attempt_id:
                 if e.attempts>=settings.MAX_RETRIES:
                     e.status='dead_letter'
                     e.last_error=str(exc)[:2000]

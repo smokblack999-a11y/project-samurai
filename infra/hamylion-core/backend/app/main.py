@@ -2,7 +2,7 @@ import asyncio
 import json
 import uuid
 from datetime import datetime
-from fastapi import FastAPI,Depends,WebSocket,WebSocketDisconnect,HTTPException,Response
+from fastapi import FastAPI,Depends,WebSocket,WebSocketDisconnect,HTTPException,Response,Query
 from sqlalchemy import select,update
 from sqlalchemy.exc import IntegrityError
 from .db import SessionLocal,engine
@@ -29,6 +29,24 @@ def add_outbox(session,eid,project_id,event_type,payload,**extra):
         event_id=eid,
         payload=event_payload(eid,project_id,event_type,payload,**extra),
     ))
+
+async def ack_delivery(session,event_id,project_id,attempt_id):
+    """ACK only the currently active delivery attempt for this project."""
+    result=await session.execute(
+        update(Event).where(
+            Event.id==event_id,
+            Event.project_id==project_id,
+            Event.status=='delivering',
+            Event.delivery_attempt_id==attempt_id,
+        ).values(
+            status='delivered',
+            delivered_at=datetime.utcnow(),
+            last_delivered_at=datetime.utcnow(),
+            last_error=None,
+            retry_at=None,
+        )
+    )
+    return result.rowcount or 0
 
 async def _consume_delivery_events(pubsub):
     async for message in pubsub.listen():
@@ -112,16 +130,21 @@ async def get_event(event_id:str,project_id:str=Depends(validate_api_key)):
     async with SessionLocal() as s:
         e=(await s.execute(select(Event).where(Event.id==event_id,Event.project_id==project_id))).scalar_one_or_none()
     if not e: raise HTTPException(404,'not_found')
-    return {'event_id':e.id,'type':e.event_type,'payload':e.payload,'status':e.status,'attempts':e.attempts,'last_error':e.last_error,'created_at':e.created_at,'delivered_at':e.delivered_at,'retry_at':e.retry_at}
+    return {'event_id':e.id,'type':e.event_type,'payload':e.payload,'status':e.status,'attempts':e.attempts,'last_error':e.last_error,'created_at':e.created_at,'delivered_at':e.delivered_at,'retry_at':e.retry_at,'delivery_attempt_id':e.delivery_attempt_id}
 
 @app.post('/v1/events/{event_id}/ack')
-async def ack_event(event_id:str,project_id:str=Depends(validate_api_key)):
+async def ack_event(
+    event_id:str,
+    delivery_attempt_id:str=Query(min_length=1,max_length=64),
+    project_id:str=Depends(validate_api_key),
+):
     async with SessionLocal() as s:
-        result=await s.execute(update(Event).where(Event.id==event_id,Event.project_id==project_id,Event.status!='delivered').values(status='delivered',delivered_at=datetime.utcnow(),last_delivered_at=datetime.utcnow(),last_error=None,retry_at=None))
+        changed=await ack_delivery(s,event_id,project_id,delivery_attempt_id)
         await s.commit()
-        if result.rowcount==0:
-            e=await s.get(Event,event_id)
-            if not e or e.project_id!=project_id: raise HTTPException(404,'not_found')
+        if changed==0:
+            e=(await s.execute(select(Event).where(Event.id==event_id,Event.project_id==project_id))).scalar_one_or_none()
+            if not e: raise HTTPException(404,'not_found')
+            raise HTTPException(409,'stale_or_invalid_delivery_attempt')
     return {'event_id':event_id,'status':'delivered'}
 
 @app.get('/v1/dlq')
@@ -136,6 +159,7 @@ async def replay_dlq(event_id:str,project_id:str=Depends(validate_api_key)):
         e=(await s.execute(select(Event).where(Event.id==event_id,Event.project_id==project_id,Event.status=='dead_letter'))).scalar_one_or_none()
         if not e: raise HTTPException(404,'not_found')
         e.status='queued'; e.last_error=None; e.retry_at=None; e.attempts=0
+        e.delivery_attempt_id=None
         add_outbox(s,e.id,e.project_id,e.event_type,e.payload,replay=True)
         await s.commit()
     return {'event_id':event_id,'status':'requeued'}
@@ -146,6 +170,7 @@ async def replay_event(event_id:str,project_id:str=Depends(validate_api_key)):
         e=(await s.execute(select(Event).where(Event.id==event_id,Event.project_id==project_id))).scalar_one_or_none()
         if not e: raise HTTPException(404,'not_found')
         e.status='queued'; e.last_error=None; e.retry_at=None; e.attempts=0
+        e.delivery_attempt_id=None
         add_outbox(s,e.id,e.project_id,e.event_type,e.payload,replay=True)
         await s.commit()
     return {'event_id':event_id,'status':'requeued'}
@@ -162,9 +187,19 @@ async def ws(websocket:WebSocket,project_id:str,token:str):
     try:
         while True:
             message=await websocket.receive_json()
-            if message.get('type')=='ack' and message.get('event_id'):
+            if (
+                isinstance(message,dict)
+                and message.get('type')=='ack'
+                and isinstance(message.get('event_id'),str)
+                and isinstance(message.get('delivery_attempt_id'),str)
+            ):
                 async with SessionLocal() as s:
-                    await s.execute(update(Event).where(Event.id==message['event_id'],Event.project_id==project_id).values(status='delivered',delivered_at=datetime.utcnow(),last_delivered_at=datetime.utcnow(),last_error=None,retry_at=None))
+                    await ack_delivery(
+                        s,
+                        message['event_id'],
+                        project_id,
+                        message['delivery_attempt_id'],
+                    )
                     await s.commit()
     except WebSocketDisconnect:
         await manager.disconnect(project_id,websocket)
