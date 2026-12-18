@@ -63,7 +63,7 @@ class ApiSecurityTests(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
 
     def test_panel_redirects_anonymous_browser_to_login(self):
-        response = self.client.get("/panel")
+        response = self.client.get("/panel", headers={"Accept": "text/html"})
         self.assertEqual(response.status_code, 302)
         self.assertIn("/panel/login", response.headers["Location"])
 
