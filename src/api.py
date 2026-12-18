@@ -170,21 +170,21 @@ def home():
     return jsonify({
         "ok": True,
         "app": Config.APP_NAME,
-        "env": Config.APP_ENV,
         "time": now_str(),
     })
 
 
 @app.get("/health")
 def health():
-    return jsonify({
-        "status": "healthy",
-        "debug": Config.DEBUG,
-    })
+    return jsonify({"status": "healthy"})
 
 
 @app.get("/info")
 def info():
+    error = api_key_error()
+    if error:
+        return error
+
     data = load_storage()
     items = data.get("items", [])
     return jsonify({
