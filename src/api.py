@@ -1,4 +1,8 @@
-from flask import Flask, jsonify, request, render_template_string, redirect
+import hmac
+import secrets
+from datetime import timedelta
+
+from flask import Flask, jsonify, request, render_template_string, redirect, session, url_for
 
 from src.config import Config
 from src.utils import now_str
@@ -13,11 +17,76 @@ from src.storage import (
 from src.logger import log_info, log_error
 
 app = Flask(__name__)
+app.config.update(
+    SECRET_KEY=Config.SESSION_SECRET_KEY or None,
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=Config.SESSION_COOKIE_SECURE,
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
+    SESSION_REFRESH_EACH_REQUEST=True,
+)
+
+
+def _panel_configured() -> bool:
+    return bool(Config.PANEL_PASSWORD and Config.SESSION_SECRET_KEY)
+
+
+def _csrf_token() -> str:
+    token = session.get("panel_csrf_token")
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session["panel_csrf_token"] = token
+    return token
+
+
+def _valid_csrf() -> bool:
+    expected = session.get("panel_csrf_token", "")
+    provided = request.form.get("csrf_token", "") or request.headers.get("X-CSRF-Token", "")
+    return bool(expected) and bool(provided) and secrets.compare_digest(expected, provided)
 
 
 def require_api_key() -> bool:
+    configured = Config.API_KEY or ""
     provided = request.headers.get("X-API-Key", "")
-    return provided == Config.API_KEY
+    return bool(configured) and hmac.compare_digest(provided, configured)
+
+
+def api_key_error():
+    if not Config.API_KEY:
+        return jsonify({"ok": False, "error": "API key is not configured"}), 503
+    if not require_api_key():
+        return jsonify({"ok": False, "error": "Unauthorized"}), 401
+    return None
+
+
+@app.before_request
+def protect_data_and_panel_routes():
+    path = request.path
+
+    if path == "/data" or path.startswith("/data/"):
+        return api_key_error()
+
+    if path == "/panel" or path.startswith("/panel/"):
+        if not _panel_configured():
+            return jsonify({
+                "ok": False,
+                "error": "Panel authentication is not configured",
+            }), 503
+
+        if request.endpoint == "panel_login":
+            if request.method == "POST" and not _valid_csrf():
+                return jsonify({"ok": False, "error": "CSRF validation failed"}), 400
+            return None
+
+        if not session.get("panel_authenticated"):
+            if request.accept_mimetypes.accept_html:
+                return redirect(url_for("panel_login"))
+            return jsonify({"ok": False, "error": "Unauthorized"}), 401
+
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not _valid_csrf():
+            return jsonify({"ok": False, "error": "CSRF validation failed"}), 400
+
+    return None
 
 
 PANEL_HTML = """
@@ -41,6 +110,10 @@ PANEL_HTML = """
 </head>
 <body>
     <h1>Samurai Panel</h1>
+    <form method="post" action="/panel/logout">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit">Log out</button>
+    </form>
 
     <div class="box">
         <h2>System Info</h2>
@@ -53,6 +126,7 @@ PANEL_HTML = """
     <div class="box">
         <h2>Add Item</h2>
         <form method="post" action="/panel/add">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input type="text" name="name" placeholder="Name" required>
             <input type="text" name="type" placeholder="Type" required>
             <button type="submit">Add</button>
@@ -71,12 +145,14 @@ PANEL_HTML = """
                 <pre>{{ item }}</pre>
 
                 <form method="post" action="/panel/edit/{{ item['id'] }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                     <input type="text" name="name" value="{{ item['payload'].get('name', '') }}" required>
                     <input type="text" name="type" value="{{ item['payload'].get('type', '') }}" required>
                     <button type="submit">Update</button>
                 </form>
 
                 <form method="post" action="/panel/delete/{{ item['id'] }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                     <button type="submit" class="danger">Delete</button>
                 </form>
             </div>
@@ -94,21 +170,21 @@ def home():
     return jsonify({
         "ok": True,
         "app": Config.APP_NAME,
-        "env": Config.APP_ENV,
         "time": now_str(),
     })
 
 
 @app.get("/health")
 def health():
-    return jsonify({
-        "status": "healthy",
-        "debug": Config.DEBUG,
-    })
+    return jsonify({"status": "healthy"})
 
 
 @app.get("/info")
 def info():
+    error = api_key_error()
+    if error:
+        return error
+
     data = load_storage()
     items = data.get("items", [])
     return jsonify({
@@ -123,8 +199,9 @@ def info():
 
 @app.get("/admin/info")
 def admin_info():
-    if not require_api_key():
-        return jsonify({"ok": False, "error": "Unauthorized"}), 401
+    error = api_key_error()
+    if error:
+        return error
 
     data = load_storage()
     items = data.get("items", [])
@@ -196,6 +273,54 @@ def delete_data_item(item_id: int):
     return jsonify({"ok": True, "deleted": deleted})
 
 
+PANEL_LOGIN_HTML = """
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Samurai Panel Login</title></head>
+<body>
+  <h1>Samurai Panel Login</h1>
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="/panel/login">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Panel password <input type="password" name="password" required autocomplete="current-password"></label>
+    <button type="submit">Sign in</button>
+  </form>
+</body>
+</html>
+"""
+
+
+@app.route("/panel/login", methods=["GET", "POST"])
+def panel_login():
+    if not _panel_configured():
+        return jsonify({"ok": False, "error": "Panel authentication is not configured"}), 503
+
+    if request.method == "GET":
+        return render_template_string(
+            PANEL_LOGIN_HTML, csrf_token=_csrf_token(), error=""
+        )
+
+    supplied = request.form.get("password", "")
+    if not secrets.compare_digest(supplied, Config.PANEL_PASSWORD):
+        return render_template_string(
+            PANEL_LOGIN_HTML,
+            csrf_token=_csrf_token(),
+            error="Invalid credentials",
+        ), 401
+
+    session.clear()
+    session["panel_authenticated"] = True
+    session.permanent = True
+    _csrf_token()
+    return redirect(url_for("panel"))
+
+
+@app.post("/panel/logout")
+def panel_logout():
+    session.clear()
+    return redirect(url_for("panel_login"))
+
+
 @app.get("/panel")
 def panel():
     ensure_storage_file()
@@ -209,6 +334,7 @@ def panel():
         items_count=len(items),
         items=items,
         time=now_str(),
+        csrf_token=_csrf_token(),
     )
 
 
