@@ -57,6 +57,15 @@ class ApiSecurityTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get_json(), {"items": []})
 
+    def test_info_endpoint_requires_api_key(self):
+        denied = self.client.get("/info")
+        self.assertEqual(denied.status_code, 401)
+        with patch("src.api.load_storage", return_value={"items": []}):
+            allowed = self.client.get(
+                "/info", headers={"X-API-Key": "test-api-secret"}
+            )
+        self.assertEqual(allowed.status_code, 200)
+
     def test_data_api_fails_closed_without_configured_key(self):
         with patch.object(Config, "API_KEY", ""):
             response = self.client.get("/data")
