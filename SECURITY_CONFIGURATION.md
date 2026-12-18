@@ -32,7 +32,7 @@ Serve the panel only over HTTPS. The session cookie is HttpOnly, SameSite=Lax, S
 - `/panel/login`: browser login.
 - `/panel`: authenticated browser panel.
 - Panel write forms require a session CSRF token.
-- `/data` and `/admin/info`: continue to require `X-API-Key`.
+- `/data`, `/info`, and `/admin/info`: require `X-API-Key`.
 
 Do not put API keys or session secrets in HTML, JavaScript, URLs, logs, or client-side storage.
 
