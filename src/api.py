@@ -1,7 +1,6 @@
 import hmac
-
-from datetime import timedelta
 import secrets
+from datetime import timedelta
 
 from flask import Flask, jsonify, request, render_template_string, redirect, session, url_for
 
