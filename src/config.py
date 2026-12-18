@@ -13,8 +13,14 @@ class Config:
     API_HOST = os.getenv("API_HOST", "0.0.0.0")
     API_PORT = int(os.getenv("API_PORT", "8000"))
 
-    # No insecure built-in fallback. Configure a strong key in the environment.
+    # No insecure built-in fallback. Configure independent secrets in the environment.
     API_KEY = os.getenv("API_KEY", "")
+    PANEL_PASSWORD = os.getenv("PANEL_PASSWORD", "")
+    SESSION_SECRET_KEY = os.getenv("SESSION_SECRET_KEY", "")
+    SESSION_COOKIE_SECURE = os.getenv(
+        "SESSION_COOKIE_SECURE",
+        "true" if APP_ENV.lower() == "production" else "false",
+    ).lower() == "true"
     TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 
     BASE_DIR = os.getcwd()
