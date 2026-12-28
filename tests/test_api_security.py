@@ -7,7 +7,7 @@ from src.config import Config
 
 class ApiSecurityTests(unittest.TestCase):
     def setUp(self):
-        app.config.update(TESTING=True, SESSION_COOKIE_SECURE=False)
+        app.config.update(TESTING=True)
         self.client = app.test_client()
         self.patches = [
             patch.object(Config, "API_KEY", "test-api-secret"),
@@ -109,7 +109,7 @@ class ApiSecurityTests(unittest.TestCase):
         csrf = self._login()
         response = self.client.post("/panel/logout", data={"csrf_token": csrf})
         self.assertEqual(response.status_code, 302)
-        response = self.client.get("/panel")
+        response = self.client.get("/panel", headers={"Accept": "text/html"})
         self.assertEqual(response.status_code, 302)
 
     def test_panel_fails_closed_without_password_or_session_secret(self):
