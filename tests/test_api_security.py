@@ -7,7 +7,7 @@ from src.config import Config
 
 class ApiSecurityTests(unittest.TestCase):
     def setUp(self):
-        app.config.update(TESTING=True)
+        app.config.update(TESTING=True, SESSION_COOKIE_SECURE=False)
         self.client = app.test_client()
         self.patches = [
             patch.object(Config, "API_KEY", "test-api-secret"),
